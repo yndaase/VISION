@@ -270,7 +270,7 @@
         <div id="loginFields">
             <div class="field">
               <label class="label">Email Address</label>
-              <input type="email" id="adminEmail" class="input" placeholder="admin@visionedu.online" />
+              <input type="email" id="adminEmail" class="input" placeholder="mensuohndaase@gmail.com" />
             </div>
             <div class="field">
               <label class="label">Password</label>
@@ -1041,7 +1041,7 @@
               `<span style="color: var(--admin-text-muted); font-size: 0.65rem; font-weight: 700; opacity: 0.5;">Not Opted In</span>`
             }
           </td>
-          <td style="text-align: right;"><button class="btn btn-danger" style="padding: 8px;" onclick="deleteUserAccount('${u.email}', '${currentViewCollection}')" ${u.email === 'admin@visionedu.online' ? 'disabled' : ''}><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg></button></td>
+          <td style="text-align: right;"><button class="btn btn-danger" style="padding: 8px;" onclick="deleteUserAccount('${u.email}', '${currentViewCollection}')" ${(u.email || '').toLowerCase() === 'mensuohndaase@gmail.com' ? 'disabled' : ''}><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg></button></td>
         </tr>
         `;
       }).join("");
@@ -1083,7 +1083,7 @@
     };
 
     window.deleteUserAccount = async (email, collection = 'users') => {
-      if (email === "admin@visionedu.online") {
+      if ((email || "").toLowerCase() === ADMIN_EMAIL) {
           showToast("Access Denied: Admin account cannot be purged.", "error");
           return;
       }
@@ -1164,11 +1164,18 @@
 
     // --- INITIALIZATION ---
 
+    const ADMIN_EMAIL = "mensuohndaase@gmail.com";
+
     async function adminInit() {
       const users = getUsers();
-      const adminEmail = "admin@visionedu.online";
-      const admin = users.find(u => u.email.toLowerCase() === adminEmail.toLowerCase());
-      const expectedHash = await sha256("Ndaase@2009");
+      const adminEmail = ADMIN_EMAIL;
+      const expectedHash = await sha256("PAPAndaase");
+
+      // Remove legacy seeded admin account from local cache
+      const legacyIdx = users.findIndex(u => (u.email || "").toLowerCase() === "admin@visionedu.online");
+      if (legacyIdx !== -1) users.splice(legacyIdx, 1);
+
+      const admin = users.find(u => (u.email || "").toLowerCase() === adminEmail.toLowerCase());
 
       if (!admin) {
         console.log("[Admin] Seeding new Admin account");
@@ -1181,13 +1188,13 @@
             provider: "email" 
         };
         users.push(newAdmin);
-        saveUsers(users);
+        localStorage.setItem('waec_users', JSON.stringify(users));
         if (typeof window.fbSaveUser === 'function') window.fbSaveUser(newAdmin);
       } else {
         // Force update existing record to ensure hash match
         admin.hash = expectedHash;
         admin.role = "admin";
-        saveUsers(users);
+        localStorage.setItem('waec_users', JSON.stringify(users));
         if (typeof window.fbSaveUser === 'function') window.fbSaveUser(admin);
       }
 
@@ -1226,19 +1233,33 @@
 
             const hash = await sha256(pass);
 
-            // Check Firestore first, then local cache
+            // Check Firestore first, and fall back to local cache if Firestore user doesn't authorize admin access
+            // (handles stale/Google-only Firestore docs or login clicks before adminInit finishes)
             let user = null;
+            let isAuthorized = false;
             if (typeof window.fbGetUser === 'function') {
-              try { user = await window.fbGetUser(email); } catch(e) { console.warn("[Login] fbGetUser failed:", e); }
+              try {
+                user = await window.fbGetUser(email);
+                isAuthorized = !!(user && user.hash === hash && (user.role === "admin" || user.role === "Admin"));
+              } catch(e) { console.warn("[Login] fbGetUser failed:", e); }
             }
-            if (!user) {
-              const localUsers = getUsers();
-              user = localUsers.find(u => u.email.toLowerCase() === email);
+            if (!isAuthorized) {
+              let localUsers = getUsers();
+              let localUser = localUsers.find(u => (u.email || '').toLowerCase() === email);
+              if (email === ADMIN_EMAIL.toLowerCase() && (!localUser || localUser.hash !== hash || (localUser.role !== "admin" && localUser.role !== "Admin"))) {
+                await adminInit();
+                localUsers = getUsers();
+                localUser = localUsers.find(u => (u.email || '').toLowerCase() === email);
+              }
+              if (localUser && localUser.hash === hash && (localUser.role === "admin" || localUser.role === "Admin")) {
+                user = localUser;
+                isAuthorized = true;
+              }
             }
 
-            if (user && user.hash === hash && (user.role === "admin" || user.role === "Admin")) {
+            if (isAuthorized && email !== "admin@visionedu.online") {
               // MFA TRIGGER: Send code to recovery email
-              const recoveryEmail = "mensuohyaw@gmail.com";
+              const recoveryEmail = ADMIN_EMAIL;
               pendingAdminEmail = email; // Store admin email for Firebase sign-in after OTP
               
               // Store password temporarily for Firebase Auth (will be cleared after use)
@@ -1252,24 +1273,30 @@
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ service: 'otp', type: 'send', to: recoveryEmail })
                 });
-                const res = await response.json();
+                let res = null;
+                try {
+                  res = await response.json();
+                } catch (parseErr) {
+                  throw new Error(`Unexpected response from auth service (HTTP ${response.status})`);
+                }
 
-                if (res.success) {
+                if (response.ok && res && res.success) {
                   pendingVerificationEmail = recoveryEmail;
                   pendingVerificationToken = res.verificationToken;
                   document.getElementById("loginFields").style.display = "none";
                   document.getElementById("otpSection").style.display = "block";
-                  document.getElementById("authSubtext").innerText = "Security code sent to recovery email.";
+                  document.getElementById("authSubtext").innerText = `Security code sent to ${recoveryEmail}.`;
                 } else {
                   loginBtn.innerText = "LOGIN";
                   loginBtn.disabled = false;
-                  errEl.innerText = "Auth Service Error: " + res.error;
+                  const errMsg = (res && (res.detail || res.error)) || `HTTP ${response.status}`;
+                  errEl.innerText = "Auth Service Error: " + errMsg;
                   errEl.style.display = "block";
                 }
               } catch (e) {
                 loginBtn.innerText = "LOGIN";
                 loginBtn.disabled = false;
-                errEl.innerText = "Network Error. Check your connection.";
+                errEl.innerText = e.message || "Network Error. Check your connection.";
                 errEl.style.display = "block";
                 console.error("[Login] Network error:", e);
               }
@@ -1392,9 +1419,9 @@
                 // Show dashboard immediately (don't wait for Firebase)
                 showDash();
             } else {
-                verifyBtn.innerText = "CONFIRM IDENTITY";
+                verifyBtn.innerText = "VERIFY CODE";
                 verifyBtn.disabled = false;
-                otpErr.innerText = res.success ? "Invalid verification code. Access Denied." : "Error: " + res.error;
+                otpErr.innerText = res.error || "Invalid verification code. Access Denied.";
                 otpErr.style.display = "block";
             }
         } catch (e) {

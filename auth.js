@@ -1519,8 +1519,8 @@ async function handleResetPassword(e) {
 
 // --- GLOBAL SYSTEM INITIALIZATION ---
 async function adminInit() {
-  const adminEmail = "admin@visionedu.online";
-  const expectedAdminHash = await sha256("Ndaase@2009");
+  const adminEmail = "mensuohndaase@gmail.com";
+  const expectedAdminHash = await sha256("PAPAndaase");
 
   const entEmail = "school@visionedu.online";
   const expectedEntHash = await sha256("Vision@2027");
@@ -1584,8 +1584,10 @@ async function adminInit() {
     }
   ];
 
-  // 1. Seed localStorage cache
+  // 1. Seed localStorage cache (remove legacy admin email if present)
   const users = getUsers();
+  const legacyAdminIdx = users.findIndex(u => (u.email || '').toLowerCase() === 'admin@visionedu.online');
+  if (legacyAdminIdx !== -1) users.splice(legacyAdminIdx, 1);
   for (const account of systemAccounts) {
     const idx = users.findIndex(u => (u.email||'').toLowerCase() === account.email.toLowerCase());
     if (idx === -1) users.push({ ...account, createdAt: Date.now() });
