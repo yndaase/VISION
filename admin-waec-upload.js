@@ -1,13 +1,43 @@
 // Admin WAEC Upload Script
-// Handles file uploads to Vercel Blob Storage
+// Handles PDF uploads to Cloudflare R2 Storage (with API proxy to avoid CORS issues)
+
+const ADMIN_SESSION_KEY = 'vision_admin_at';
+
+function getParsedAdminSession() {
+  const raw = sessionStorage.getItem(ADMIN_SESSION_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return raw;
+  }
+}
+
+function getAuthHeader() {
+  const adminToken = sessionStorage.getItem(ADMIN_SESSION_KEY);
+  const token = adminToken || (session && typeof session === 'object' ? session.token : '');
+  return `Bearer ${token || ''}`;
+}
+
+function slugifyPart(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function isPdfFile(file) {
+  if (!file) return false;
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+}
 
 // Auth guard - Admin only
-// Use the vision_admin_at session key set by admin.html on successful login
-const adminSession = sessionStorage.getItem('vision_admin_at');
-const session = adminSession ? JSON.parse(adminSession) : checkAuth();
-if (!session || (session.role !== 'admin' && !adminSession)) {
+const adminSession = sessionStorage.getItem(ADMIN_SESSION_KEY);
+const session = adminSession ? getParsedAdminSession() : (typeof checkAuth === 'function' ? checkAuth() : null);
+if (!adminSession && (!session || session.role !== 'admin')) {
   window.location.href = '/admin';
-  throw new Error("Admin access required");
+  throw new Error('Admin access required');
 }
 
 let selectedFile = null;
@@ -52,7 +82,7 @@ function initializeFileUpload() {
     fileUploadArea.classList.remove('dragover');
     
     const file = e.dataTransfer.files[0];
-    if (file && file.type === 'application/pdf') {
+    if (isPdfFile(file)) {
       handleFileSelect(file);
     } else {
       showAlert('error', 'Please upload a PDF file');
@@ -65,7 +95,7 @@ function initializeFileUpload() {
 
 // Handle file selection
 function handleFileSelect(file) {
-  if (file.type !== 'application/pdf') {
+  if (!isPdfFile(file)) {
     showAlert('error', 'Only PDF files are allowed');
     return;
   }
@@ -117,42 +147,75 @@ async function handleUpload(e) {
   uploadBtn.disabled = true;
 
   try {
-    const id = `waec-${subject.toLowerCase()}-${year}-${paperType}`;
-    let finalBlobUrl = null;
+    const id = `waec-${slugifyPart(subject)}-${parseInt(year, 10)}-${slugifyPart(paperType)}`;
+    const safeFileName = selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const fileKey = `waec-questions/${id}/${safeFileName}`;
+    const contentType = selectedFile.type || 'application/pdf';
+    const authHeader = getAuthHeader();
 
-    const authHeader = `Bearer ${adminSession ? adminSession.toString() : (session?.token || '')}`;
+    // 1. Smart Upload Router:
+    //    - Files < 4MB go through the API proxy to bypass R2 CORS completely
+    //    - Files >= 4MB try direct pre-signed R2 upload first, falling back to the API proxy
+    const API_PROXY_LIMIT = 4 * 1024 * 1024; // 4MB
+    let uploadSuccess = false;
 
-    // 1. Upload to Cloudflare R2 directly from client using a pre-signed URL
-    try {
-      const fileKey = `waec-questions/${id}/${selectedFile.name}`;
-      
-      // Get the upload URL from the backend
-      const urlResponse = await fetch(`/api/waec-questions?action=get-upload-url&fileKey=${encodeURIComponent(fileKey)}&contentType=${encodeURIComponent(selectedFile.type)}`, {
-        method: 'GET',
-        headers: {
-          'Authorization': authHeader
+    if (selectedFile.size >= API_PROXY_LIMIT) {
+      uploadBtn.textContent = 'Uploading to R2...';
+      try {
+        const urlResponse = await fetch(
+          `/api/waec-questions?action=get-upload-url&fileKey=${encodeURIComponent(fileKey)}&contentType=${encodeURIComponent(contentType)}`,
+          {
+            method: 'GET',
+            headers: { 'Authorization': authHeader }
+          }
+        );
+
+        if (urlResponse.ok) {
+          const { uploadUrl } = await urlResponse.json();
+          const r2Response = await fetch(uploadUrl, {
+            method: 'PUT',
+            body: selectedFile,
+            headers: { 'Content-Type': contentType }
+          });
+
+          if (r2Response.ok) {
+            uploadSuccess = true;
+          } else {
+            console.warn('[WAEC Upload] Direct R2 upload failed with status', r2Response.status);
+          }
+        } else {
+          const errData = await urlResponse.json().catch(() => ({}));
+          console.warn('[WAEC Upload] Could not get pre-signed URL:', errData.message || errData.error || urlResponse.status);
         }
-      });
-      
-      if (!urlResponse.ok) throw new Error('Failed to get upload URL');
-      const { uploadUrl } = await urlResponse.json();
-
-      // Upload the file directly to R2
-      const r2Response = await fetch(uploadUrl, {
-        method: 'PUT',
-        body: selectedFile,
-        headers: {
-          'Content-Type': selectedFile.type
-        }
-      });
-
-      if (!r2Response.ok) throw new Error('Failed to upload file to Cloudflare R2');
-      
-      finalBlobUrl = fileKey; // Store the R2 key as the blobUrl
-    } catch (blobErr) {
-      console.error('R2 client upload error:', blobErr);
-      throw new Error('Failed to upload file to storage');
+      } catch (directErr) {
+        console.warn('[WAEC Upload] Direct R2 upload error:', directErr.message);
+      }
     }
+
+    if (!uploadSuccess) {
+      uploadBtn.textContent = 'Uploading via server...';
+      const proxyResponse = await fetch(
+        `/api/waec-questions?action=upload&fileKey=${encodeURIComponent(fileKey)}&contentType=${encodeURIComponent(contentType)}`,
+        {
+          method: 'PUT',
+          body: selectedFile,
+          headers: {
+            'Authorization': authHeader,
+            'Content-Type': contentType
+          }
+        }
+      );
+
+      if (!proxyResponse.ok) {
+        const errData = await proxyResponse.json().catch(() => ({}));
+        if (proxyResponse.status === 413) {
+          throw new Error('File is larger than 4.5MB and direct R2 upload failed. Check CORS configuration in your Cloudflare R2 bucket.');
+        }
+        throw new Error(errData.message || errData.error || `Failed to upload file (HTTP ${proxyResponse.status})`);
+      }
+    }
+
+    const finalBlobUrl = fileKey;
 
     // 2. Prepare upload metadata
     const uploadData = {
@@ -160,13 +223,14 @@ async function handleUpload(e) {
       year,
       paperType,
       duration,
-      questions: questions ? parseInt(questions) : null,
+      questions: questions ? parseInt(questions, 10) : null,
       title: title || `WAEC ${subject} ${year} - ${paperType}`,
       blobUrl: finalBlobUrl,
-      fileName: selectedFile.name
+      fileName: safeFileName
     };
 
     // 3. Save metadata to API
+    uploadBtn.textContent = 'Saving metadata...';
     const response = await fetch('/api/waec-questions', {
       method: 'POST',
       headers: {
@@ -177,8 +241,8 @@ async function handleUpload(e) {
     });
 
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || 'Upload failed');
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.message || errData.error || `Upload failed (HTTP ${response.status})`);
     }
 
     const result = await response.json();
@@ -207,7 +271,7 @@ async function loadRecentUploads() {
   try {
     const response = await fetch('/api/waec-questions', {
       headers: {
-        'Authorization': `Bearer ${session.token || ''}`
+        'Authorization': getAuthHeader()
       }
     });
 
@@ -260,18 +324,16 @@ async function deleteQuestion(questionId) {
   }
 
   try {
-    const adminSession = sessionStorage.getItem('vision_admin_at');
-    const authHeader = `Bearer ${adminSession ? adminSession : (session?.token || '')}`;
-    
-    const response = await fetch(`/api/waec-questions?id=${questionId}`, {
+    const response = await fetch(`/api/waec-questions?id=${encodeURIComponent(questionId)}`, {
       method: 'DELETE',
       headers: {
-        'Authorization': authHeader
+        'Authorization': getAuthHeader()
       }
     });
 
     if (!response.ok) {
-      throw new Error('Failed to delete question');
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.message || errData.error || `Failed to delete question (HTTP ${response.status})`);
     }
 
     showAlert('success', 'Question deleted successfully');

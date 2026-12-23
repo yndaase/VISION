@@ -20,15 +20,35 @@ const BUCKET_NAME = process.env.R2_BUCKET_NAME || 'vision-edu-materials';
 if (!admin.apps.length) {
   try {
     let rawKey = process.env.FIREBASE_SERVICE_ACCOUNT;
-    if (rawKey.startsWith("'") && rawKey.endsWith("'")) rawKey = rawKey.slice(1, -1);
-    if (rawKey.startsWith('"') && rawKey.endsWith('"')) rawKey = rawKey.slice(1, -1);
-    const serviceAccount = JSON.parse(rawKey);
-    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+    if (!rawKey) {
+      console.error('[WAEC API] FIREBASE_SERVICE_ACCOUNT is not configured');
+    } else {
+      if (rawKey.startsWith("'") && rawKey.endsWith("'")) rawKey = rawKey.slice(1, -1);
+      if (rawKey.startsWith('"') && rawKey.endsWith('"')) rawKey = rawKey.slice(1, -1);
+      const serviceAccount = JSON.parse(rawKey);
+      admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+    }
   } catch (err) {
     console.error('Firebase admin init error:', err);
   }
 }
 const db = admin.apps.length ? admin.firestore() : null;
+
+function isR2Configured() {
+  return Boolean(
+    process.env.R2_ACCOUNT_ID &&
+    process.env.R2_ACCESS_KEY_ID &&
+    process.env.R2_SECRET_ACCESS_KEY
+  );
+}
+
+function slugifyPart(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
 
 // Mock data for development - Replace with actual Vercel Blob queries in production
 const mockQuestions = [
@@ -148,10 +168,21 @@ export default async function handler(req, res) {
     const authHeader = req.headers.authorization || (req.query.token ? `Bearer ${req.query.token}` : null);
     const isWrite = req.method === 'POST' || req.method === 'DELETE';
     const isGetUploadUrl = req.method === 'GET' && req.query.action === 'get-upload-url';
+    const isProxyUpload = req.method === 'PUT' && req.query.action === 'upload';
     
-    const hasValidAuth = authHeader && authHeader.trim() !== 'Bearer' && authHeader.trim() !== 'Bearer null';
-    if ((isWrite || isGetUploadUrl) && !hasValidAuth) {
-      return res.status(401).json({ error: 'Unauthorized' });
+    const trimmedAuth = (authHeader || '').trim();
+    const hasValidAuth = Boolean(
+      trimmedAuth &&
+      trimmedAuth !== 'Bearer' &&
+      trimmedAuth !== 'Bearer null' &&
+      trimmedAuth !== 'Bearer undefined'
+    );
+    if ((isWrite || isGetUploadUrl || isProxyUpload) && !hasValidAuth) {
+      return res.status(401).json({ error: 'Unauthorized', message: 'Admin authentication required.' });
+    }
+
+    if (isProxyUpload) {
+      return await handleProxyUpload(req, res);
     }
 
     if (isGetUploadUrl) {
@@ -162,9 +193,6 @@ export default async function handler(req, res) {
       return await handleProxyDownload(req, res);
     }
 
-    // Check if this is a download request (has questionId in query for GET)
-    const { questionId } = req.query;
-    
     // Route handling
     if (req.method === 'GET' && !req.query.action) {
       // List questions request
@@ -221,17 +249,23 @@ async function handleGetQuestions(req, res) {
     // Apply filters
     if (subject && subject !== 'all') {
       questions = questions.filter(q => 
-        q.subject.toLowerCase() === subject.toLowerCase()
+        (q.subject || '').toLowerCase() === subject.toLowerCase()
       );
     }
 
     if (year && year !== 'all') {
-      questions = questions.filter(q => q.year === parseInt(year));
+      questions = questions.filter(q => Number(q.year) === parseInt(year, 10));
     }
 
     if (paperType && paperType !== 'all') {
       questions = questions.filter(q => q.paperType === paperType);
     }
+
+    questions.sort((a, b) => {
+      const yearDiff = (Number(b.year) || 0) - (Number(a.year) || 0);
+      if (yearDiff !== 0) return yearDiff;
+      return new Date(b.uploadedAt || 0) - new Date(a.uploadedAt || 0);
+    });
 
     return res.status(200).json({
       success: true,
@@ -250,9 +284,90 @@ async function handleGetQuestions(req, res) {
   }
 }
 
+// PUT: Upload file directly through API proxy (bypasses browser CORS for R2)
+async function handleProxyUpload(req, res) {
+  try {
+    if (!isR2Configured()) {
+      console.error('[WAEC API] R2 environment variables not configured');
+      return res.status(500).json({
+        error: 'Storage not configured',
+        message: 'Please set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY in environment variables.'
+      });
+    }
+
+    const { fileKey, contentType } = req.query;
+    if (!fileKey) {
+      return res.status(400).json({ error: 'fileKey required' });
+    }
+
+    const MAX_SIZE = 4.5 * 1024 * 1024; // 4.5MB limit for Vercel serverless request body
+    let fileBuffer;
+
+    if (Buffer.isBuffer(req.body)) {
+      if (req.body.length > MAX_SIZE) {
+        return res.status(413).json({
+          error: 'File too large',
+          message: 'File exceeds 4.5MB API proxy limit. Configure R2 CORS for direct upload.'
+        });
+      }
+      fileBuffer = req.body;
+    } else {
+      const chunks = [];
+      let totalSize = 0;
+
+      try {
+        for await (const chunk of req) {
+          totalSize += chunk.length;
+          if (totalSize > MAX_SIZE) {
+            return res.status(413).json({
+              error: 'File too large',
+              message: 'File exceeds 4.5MB API proxy limit. Configure R2 CORS for direct upload.'
+            });
+          }
+          chunks.push(chunk);
+        }
+      } catch (err) {
+        console.error('[WAEC API] Error reading upload body:', err.message);
+        return res.status(400).json({ error: 'Failed to read file data', message: err.message });
+      }
+
+      fileBuffer = Buffer.concat(chunks);
+    }
+
+    if (!fileBuffer || fileBuffer.length === 0) {
+      return res.status(400).json({ error: 'Empty file payload', message: 'No PDF data received.' });
+    }
+
+    const command = new PutObjectCommand({
+      Bucket: BUCKET_NAME,
+      Key: fileKey,
+      Body: fileBuffer,
+      ContentType: contentType || 'application/pdf',
+    });
+
+    await r2Client.send(command);
+    console.log(`[WAEC API] Uploaded via proxy to R2: ${fileKey} (${fileBuffer.length} bytes)`);
+    return res.status(200).json({ success: true, fileKey });
+  } catch (error) {
+    console.error('[WAEC API] Proxy upload error:', error);
+    return res.status(500).json({
+      error: 'Failed to upload file to R2',
+      message: error.message
+    });
+  }
+}
+
 // GET: Generate pre-signed URL for client upload to Cloudflare R2
 async function handleGetUploadUrl(req, res) {
   try {
+    if (!isR2Configured()) {
+      console.error('[WAEC API] R2 environment variables not configured');
+      return res.status(500).json({
+        error: 'Storage not configured',
+        message: 'Please set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY in environment variables.'
+      });
+    }
+
     const { fileKey, contentType } = req.query;
     if (!fileKey) return res.status(400).json({ error: 'fileKey required' });
 
@@ -268,7 +383,7 @@ async function handleGetUploadUrl(req, res) {
     return res.status(200).json({ uploadUrl, fileKey });
   } catch (error) {
     console.error('R2 pre-signed URL generation error:', error);
-    return res.status(500).json({ error: 'Failed to generate upload URL' });
+    return res.status(500).json({ error: 'Failed to generate upload URL', message: error.message });
   }
 }
 
@@ -285,7 +400,7 @@ async function handleUploadQuestion(req, res) {
       fileData,
       blobUrl,
       fileName 
-    } = req.body;
+    } = req.body || {};
 
     // Validate required fields
     if (!subject || !year || !paperType || !fileName) {
@@ -295,13 +410,20 @@ async function handleUploadQuestion(req, res) {
       });
     }
 
-    // Generate unique ID
-    const id = `waec-${subject.toLowerCase()}-${year}-${paperType}`;
+    // Generate unique, URL-safe ID
+    const id = `waec-${slugifyPart(subject)}-${parseInt(year, 10)}-${slugifyPart(paperType)}`;
+    const safeFileName = String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_');
 
-    let finalBlobUrl = blobUrl || `waec-questions/${id}/${fileName}`;
+    let finalBlobUrl = blobUrl || `waec-questions/${id}/${safeFileName}`;
 
     // Fallback for base64 (if someone uses old method)
     if (fileData) {
+      if (!isR2Configured()) {
+        return res.status(500).json({
+          error: 'Storage not configured',
+          message: 'Please set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY in environment variables.'
+        });
+      }
       const buffer = Buffer.from(fileData, 'base64');
       const command = new PutObjectCommand({
         Bucket: BUCKET_NAME,
@@ -312,23 +434,29 @@ async function handleUploadQuestion(req, res) {
       await r2Client.send(command);
     }
 
+    // Save metadata to database
+    if (!db) {
+      return res.status(500).json({
+        error: 'Database not configured',
+        message: 'Firebase Admin is not initialized. Check FIREBASE_SERVICE_ACCOUNT in environment variables.'
+      });
+    }
+
     // Create question metadata
+    const parsedQuestions = questionCount ? parseInt(questionCount, 10) : null;
     const questionMetadata = {
       id,
       subject,
-      year: parseInt(year),
+      year: parseInt(year, 10),
       title: title || `WAEC ${subject} ${year} - ${paperType}`,
       paperType,
       duration: duration || '3 hours',
-      questions: questionCount || null,
+      questions: Number.isNaN(parsedQuestions) ? null : parsedQuestions,
       blobUrl: finalBlobUrl,
       uploadedAt: new Date().toISOString()
     };
 
-    // Save metadata to database
-    if (db) {
-      await db.collection('waec_questions').doc(id).set(questionMetadata);
-    }
+    await db.collection('waec_questions').doc(id).set(questionMetadata);
 
     return res.status(201).json({
       success: true,
@@ -340,9 +468,7 @@ async function handleUploadQuestion(req, res) {
     console.error('Error uploading question:', error);
     return res.status(500).json({ 
       error: 'Failed to upload question',
-      message: error.message,
-      stack: error.stack,
-      details: 'Check Vercel logs or if token is valid'
+      message: error.message
     });
   }
 }
@@ -356,18 +482,23 @@ async function handleDeleteQuestion(req, res) {
       return res.status(400).json({ error: 'Question ID required' });
     }
 
+    if (!db) {
+      return res.status(500).json({
+        error: 'Database not configured',
+        message: 'Firebase Admin is not initialized.'
+      });
+    }
+
     let blobUrlToDelete = null;
 
-    if (db) {
-      const doc = await db.collection('waec_questions').doc(id).get();
-      if (doc.exists) {
-        blobUrlToDelete = doc.data().blobUrl;
-        await db.collection('waec_questions').doc(id).delete();
-      }
+    const doc = await db.collection('waec_questions').doc(id).get();
+    if (doc.exists) {
+      blobUrlToDelete = doc.data().blobUrl;
+      await db.collection('waec_questions').doc(id).delete();
     }
 
     // Delete from R2
-    if (blobUrlToDelete) {
+    if (blobUrlToDelete && isR2Configured()) {
       try {
         const command = new DeleteObjectCommand({
           Bucket: BUCKET_NAME,
@@ -411,6 +542,10 @@ async function handleProxyDownload(req, res) {
 
     if (!question || !question.blobUrl) {
       return res.status(404).send('File not found or not yet uploaded');
+    }
+
+    if (!isR2Configured()) {
+      return res.status(500).send('Storage not configured');
     }
 
     // Generate pre-signed URL for Cloudflare R2
