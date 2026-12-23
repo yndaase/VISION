@@ -333,7 +333,7 @@ function goToDashboard() {
   if (session && session.role === 'enterprise') {
     window.location.href = "/enterprise-dashboard.html";
   } else if (session && session.role === 'teacher') {
-    window.location.href = "/enterprise-dashboard.html";
+    window.location.href = "/teacher-dashboard.html";
   } else if (session && session.role === 'admin') {
     window.location.href = "/admin";
   } else if (session && session.role === 'enterprise-student') {

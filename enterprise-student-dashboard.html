@@ -37,7 +37,9 @@
         // Only allow enterprise-student role
         if (user.role !== 'enterprise-student') {
           alert('This dashboard is for enterprise students only. Redirecting...');
-          if (user.role === 'enterprise' || user.role === 'teacher' || user.role === 'admin') {
+          if (user.role === 'teacher') {
+            window.location.href = '/teacher-dashboard.html';
+          } else if (user.role === 'enterprise' || user.role === 'admin') {
             window.location.href = '/enterprise-dashboard.html';
           } else {
             window.location.href = '/dashboard.html';

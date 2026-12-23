@@ -237,8 +237,8 @@ window.handleEnterpriseLogin = async function(event) {
       if (verifiedUser.role === 'enterprise' || verifiedUser.role === 'admin') {
         window.location.href = '/enterprise-dashboard.html';
       } else if (verifiedUser.role === 'teacher') {
-        // Teachers now use the enterprise dashboard
-        window.location.href = '/enterprise-dashboard.html';
+        // Redirect teachers to their dedicated teacher dashboard
+        window.location.href = '/teacher-dashboard.html';
       } else if (verifiedUser.role === 'enterprise-student') {
         // Redirect enterprise students to student dashboard with enterprise context
         window.location.href = '/dashboard.html?enterprise=true';
@@ -370,7 +370,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (user.role === 'enterprise' || user.role === 'admin') {
         window.location.href = '/enterprise-dashboard.html';
       } else if (user.role === 'teacher') {
-        window.location.href = '/enterprise-dashboard.html';
+        window.location.href = '/teacher-dashboard.html';
       } else if (user.role === 'enterprise-student') {
         window.location.href = '/dashboard.html?enterprise=true';
       } else {

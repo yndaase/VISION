@@ -36,9 +36,15 @@
           return;
         }
         
-        // Allow enterprise admins, system admins, and teachers
-        if (user.role !== 'enterprise' && user.role !== 'admin' && user.role !== 'teacher') {
-          alert('Access denied. This dashboard is for enterprise administrators and teachers only.');
+        // Redirect teachers to the dedicated teacher dashboard
+        if (user.role === 'teacher') {
+          window.location.href = '/teacher-dashboard.html';
+          return;
+        }
+
+        // Allow enterprise admins and system admins only
+        if (user.role !== 'enterprise' && user.role !== 'admin') {
+          alert('Access denied. This dashboard is for enterprise administrators only.');
           window.location.href = '/enterprise-login.html';
         }
       } catch(e) {
