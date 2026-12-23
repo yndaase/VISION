@@ -204,6 +204,26 @@ export const fbUpdateUser = window.fbUpdateUser;
 /**
  * Sign up a new user to Firebase Auth.
  */
+window.fbCreateUserWithoutSignIn = async function(email, password) {
+  try {
+    const appName = 'secondary-user-creator';
+    const { getApps } = await import("https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js");
+    const { signOut: secondarySignOut } = await import("https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js");
+    const existing = getApps().find(a => a.name === appName);
+    const secondaryApp = existing || initializeApp(firebaseConfig, appName);
+    const secondaryAuth = getAuth(secondaryApp);
+    const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    const uid = userCredential.user?.uid || null;
+    await secondarySignOut(secondaryAuth).catch(() => {});
+    console.log("[Firebase] Created user without switching session:", email);
+    return { success: true, uid, email };
+  } catch (error) {
+    console.warn("[Firebase] Secondary user creation failed:", error.message);
+    return { success: false, error: error.message, code: error.code };
+  }
+};
+export const fbCreateUserWithoutSignIn = window.fbCreateUserWithoutSignIn;
+
 window.fbSignUp = async function(email, password) {
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);

@@ -123,6 +123,10 @@
       </div>
       
       <div class="ent-dash-header-right">
+        <button class="theme-toggle-btn" id="refreshDashBtn" onclick="refreshDashboard(true)" aria-label="Refresh dashboard data" title="Sync latest students &amp; teachers">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        </button>
+
         <button class="theme-toggle-btn" onclick="toggleTheme()" aria-label="Toggle theme">
           <svg class="theme-icon-dark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="theme-icon-light" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
@@ -153,7 +157,7 @@
             <div class="ent-dash-stat-content">
               <div class="ent-dash-stat-label">Total Students</div>
               <div class="ent-dash-stat-value" id="totalStudents">0</div>
-              <div class="ent-dash-stat-change positive">+12% this month</div>
+              <div class="ent-dash-stat-change neutral" id="studentsChange">Syncing...</div>
             </div>
           </div>
 
@@ -164,7 +168,7 @@
             <div class="ent-dash-stat-content">
               <div class="ent-dash-stat-label">Active Teachers</div>
               <div class="ent-dash-stat-value" id="totalTeachers">0</div>
-              <div class="ent-dash-stat-change positive">+3 this week</div>
+              <div class="ent-dash-stat-change neutral" id="teachersChange">Syncing...</div>
             </div>
           </div>
 
@@ -175,7 +179,7 @@
             <div class="ent-dash-stat-content">
               <div class="ent-dash-stat-label">Total Classes</div>
               <div class="ent-dash-stat-value" id="totalClasses">0</div>
-              <div class="ent-dash-stat-change neutral">8 active</div>
+              <div class="ent-dash-stat-change neutral" id="classesChange">Syncing...</div>
             </div>
           </div>
 
@@ -186,7 +190,7 @@
             <div class="ent-dash-stat-content">
               <div class="ent-dash-stat-label">Avg Performance</div>
               <div class="ent-dash-stat-value" id="avgPerformance">0%</div>
-              <div class="ent-dash-stat-change positive">+5% improvement</div>
+              <div class="ent-dash-stat-change neutral" id="performanceChange">Syncing...</div>
             </div>
           </div>
         </div>
@@ -221,38 +225,7 @@
         <div class="ent-dash-recent-activity">
           <h2 class="ent-dash-section-title">Recent Activity</h2>
           <div class="ent-dash-activity-list" id="activityList">
-            <div class="ent-dash-activity-item">
-              <div class="ent-dash-activity-icon blue">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
-              </div>
-              <div class="ent-dash-activity-content">
-                <div class="ent-dash-activity-title">New student enrolled</div>
-                <div class="ent-dash-activity-desc">Kwame Mensah joined Form 3A</div>
-                <div class="ent-dash-activity-time">2 hours ago</div>
-              </div>
-            </div>
-            
-            <div class="ent-dash-activity-item">
-              <div class="ent-dash-activity-icon green">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-              </div>
-              <div class="ent-dash-activity-content">
-                <div class="ent-dash-activity-title">Quiz completed</div>
-                <div class="ent-dash-activity-desc">Form 2B completed Mathematics Quiz #5</div>
-                <div class="ent-dash-activity-time">5 hours ago</div>
-              </div>
-            </div>
-            
-            <div class="ent-dash-activity-item">
-              <div class="ent-dash-activity-icon purple">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-              </div>
-              <div class="ent-dash-activity-content">
-                <div class="ent-dash-activity-title">Teacher added</div>
-                <div class="ent-dash-activity-desc">Mrs. Akosua Mensah joined as English teacher</div>
-                <div class="ent-dash-activity-time">1 day ago</div>
-              </div>
-            </div>
+            <div style="text-align:center;padding:2rem;color:var(--text-muted);">Syncing recent activity...</div>
           </div>
         </div>
 
@@ -277,9 +250,6 @@
           
           <select class="ent-dash-filter-select" id="classFilter" onchange="filterStudents()">
             <option value="">All Classes</option>
-            <option value="Form 1A">Form 1A</option>
-            <option value="Form 2B">Form 2B</option>
-            <option value="Form 3A">Form 3A</option>
           </select>
           
           <button class="ent-dash-filter-btn" onclick="exportStudents()">
@@ -387,7 +357,7 @@
             Open Quiz Builder
           </a>
         </div>
-        <div class="ent-dash-analytics-placeholder">
+        <div id="quizzesContainer" class="ent-dash-analytics-placeholder">
           <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
           <p>Create and manage quizzes</p>
           <span>Use the Quiz Builder to create assessments with AI assistance</span>
